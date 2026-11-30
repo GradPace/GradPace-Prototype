@@ -16,6 +16,7 @@ import Feedback from "./pages/Feedback/Feedback";
 import RequireAdmin from "./components/RequireAdmin/RequireAdmin";
 import RedirectAdmin from "./components/RedirectAdmin/RedirectAdmin";
 import AdminDashboardPage from "./pages/AdminDashboardPage/AdminDashboardPage";
+import SubscriptionPage from "./pages/SubscriptionPage/SubscriptionPage";
 {
   /* Routes is what nests <Route>s
    * Route maps URLs to components
@@ -67,6 +68,7 @@ function App() {
       />
       <Route path="/how-it-works" element={<HowItWorksPage />} />
       <Route path="/features" element={<FeaturesPage />} />
+      <Route path="/subscription" element={<SubscriptionPage />} />
       <Route
         path="/feedback"
         element={
