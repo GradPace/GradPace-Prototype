@@ -4,6 +4,7 @@ import LoginPage from "./pages/LoginPage/LoginPage";
 import SignupPage from "./pages/SignupPage/SignupPage";
 import ProfileSetupPage from "./pages/ProfileSetupPage/ProfileSetupPage";
 import ProfilePage from "./pages/ProfilePage/ProfilePage";
+import AlumniSurveyPage from "./pages/AlumniSurveyPage/AlumniSurveyPage";
 import HowItWorksPage from "./pages/HowItWorksPage/HowItWorksPage";
 import FeaturesPage from "./pages/FeaturesPage/FeaturesPage";
 import ForgotPasswordPage from "./pages/ForgotPasswordPage/ForgotPasswordPage";
@@ -43,6 +44,16 @@ function App() {
           <RequireVerifiedEmail>
             <RedirectAdmin>
               <ProfilePage />
+            </RedirectAdmin>
+          </RequireVerifiedEmail>
+        }
+      />
+      <Route
+        path="/alumni-survey"
+        element={
+          <RequireVerifiedEmail>
+            <RedirectAdmin>
+              <AlumniSurveyPage />
             </RedirectAdmin>
           </RequireVerifiedEmail>
         }

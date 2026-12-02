@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import ProfilePage from "./ProfilePage";
+import { knownMe, rememberMe } from "../../lib/api/me";
 
 const navigateMock = vi.fn();
 
@@ -205,5 +206,284 @@ describe("ProfilePage", () => {
     await vi.waitFor(() =>
       expect(navigateMock).toHaveBeenCalledWith("/login", { replace: true }),
     );
+  });
+});
+
+const SURVEY_URL = "/api/survey/alumni/";
+const CONVERT_URL = "/api/auth/convert-to-alumni/";
+
+type Reply = { status: number; body: unknown };
+
+const STUDENT = {
+  first_name: "Ada",
+  last_name: "Lovelace",
+  student_id: "S123",
+  uni: "State University",
+  major: "Computer Science",
+  location: "Remote",
+  graduated: false,
+};
+const ALUM = { ...STUDENT, graduated: true };
+
+const SUBMITTED: Reply = {
+  status: 200,
+  body: { id: "1", submitted_at: "2026-11-11T15:04:05Z" },
+};
+const NOT_SUBMITTED: Reply = { status: 404, body: null };
+
+// A fake backend. A successful convert makes the user an alum, so later
+// requests return the alumni versions.
+function stubBackend({
+  graduated = false,
+  survey = NOT_SUBMITTED,
+  convert = {
+    status: 200,
+    body: { role: "alumni", graduation_date: "2026-05-09" },
+  },
+  failAfterConvert = false,
+}: {
+  graduated?: boolean;
+  survey?: Reply;
+  convert?: Reply;
+  failAfterConvert?: boolean;
+} = {}) {
+  let converted = graduated;
+
+  function reply(url: string): Reply {
+    if (url.includes(CONVERT_URL)) {
+      if (convert.status === 200) converted = true;
+      return convert;
+    }
+    if (url.includes(SURVEY_URL)) return survey;
+    if (url.includes("/api/benchmark/me/")) {
+      return { status: 200, body: READINESS };
+    }
+    if (failAfterConvert && converted) return { status: 500, body: null };
+    if (url.includes("/api/auth/me/")) {
+      return {
+        status: 200,
+        body: {
+          email: "ada@example.com",
+          email_verified: true,
+          role: converted ? "alumni" : "student",
+          email_verification_required: true,
+        },
+      };
+    }
+    return { status: 200, body: converted ? ALUM : STUDENT };
+  }
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation((url: string) => {
+      const { status, body } = reply(url);
+      return Promise.resolve({
+        ok: status < 400,
+        status,
+        json: () => Promise.resolve(body),
+        text: () => Promise.resolve(JSON.stringify(body)),
+      });
+    }),
+  );
+}
+
+function callsTo(path: string) {
+  return vi.mocked(fetch).mock.calls.filter(([url]) =>
+    String(url).includes(path),
+  );
+}
+
+function renderPage() {
+  render(
+    <MemoryRouter>
+      <ProfilePage />
+    </MemoryRouter>,
+  );
+}
+
+describe("ProfilePage for students and alumni", () => {
+  beforeEach(() => {
+    localStorage.setItem("access", "token");
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    rememberMe(null);
+  });
+
+  async function openConvert() {
+    const user = userEvent.setup();
+    await user.click(
+      await screen.findByRole("button", { name: "Convert to alumni" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Convert to alumni" });
+    return {
+      user,
+      dialog,
+      input: within(dialog).getByLabelText("Graduation date"),
+      submit: within(dialog).getByRole("button", { name: "Convert" }),
+    };
+  }
+
+  it("shows a student the convert button and no survey", async () => {
+    stubBackend();
+    renderPage();
+
+    expect(
+      await screen.findByRole("button", { name: "Convert to alumni" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Student")).toBeInTheDocument();
+    expect(screen.getByText("Student profile")).toBeInTheDocument();
+    expect(screen.queryByText("Graduated")).not.toBeInTheDocument();
+    expect(screen.queryByText("Alumni survey")).not.toBeInTheDocument();
+    expect(callsTo(SURVEY_URL)).toHaveLength(0);
+  });
+
+  it("shows an alum the alumni labels and a link to the survey", async () => {
+    stubBackend({ graduated: true });
+    renderPage();
+
+    expect(
+      await screen.findByRole("link", { name: "Take the alumni survey" }),
+    ).toHaveAttribute("href", "/alumni-survey");
+    expect(screen.getByText("Alumni")).toBeInTheDocument();
+    expect(screen.getByText("Alumni profile")).toBeInTheDocument();
+    expect(screen.getByText("Graduated")).toBeInTheDocument();
+    expect(screen.getByText("Alumni survey")).toBeInTheDocument();
+    // Same data as a student
+    expect(screen.getByText("ID S123")).toBeInTheDocument();
+    expect(screen.getByText("Career readiness")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Convert to alumni" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("thanks an alum who already submitted the survey", async () => {
+    stubBackend({ graduated: true, survey: SUBMITTED });
+    renderPage();
+
+    expect(
+      await screen.findByText(
+        "You submitted the survey on Nov 11, 2026. Thanks!",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Take the alumni survey" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a message if the survey can't be loaded", async () => {
+    stubBackend({ graduated: true, survey: { status: 500, body: null } });
+    renderPage();
+
+    expect(
+      await screen.findByText("Could not load your survey status."),
+    ).toBeInTheDocument();
+  });
+
+  it("only enables Convert for a valid date", async () => {
+    stubBackend();
+    renderPage();
+    const { input, submit } = await openConvert();
+
+    expect(submit).toBeDisabled();
+    fireEvent.change(input, { target: { value: "2999-01-01" } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(input, { target: { value: "1899-12-31" } });
+    expect(submit).toBeDisabled();
+    fireEvent.change(input, { target: { value: "2026-05-09" } });
+    expect(submit).toBeEnabled();
+  });
+
+  it("limits the date to today in Eastern time", async () => {
+    // 2 AM UTC on Dec 2 is still Dec 1 in New York
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-02T02:00:00Z") });
+    try {
+      stubBackend();
+      renderPage();
+      const { input, submit } = await openConvert();
+
+      expect(input).toHaveAttribute("max", "2026-12-01");
+      fireEvent.change(input, { target: { value: "2026-12-02" } });
+      expect(submit).toBeDisabled();
+      fireEvent.change(input, { target: { value: "2026-12-01" } });
+      expect(submit).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("converts and switches to the alumni view", async () => {
+    stubBackend();
+    renderPage();
+    const { user, input, submit } = await openConvert();
+
+    fireEvent.change(input, { target: { value: "2026-05-09" } });
+    await user.click(submit);
+
+    expect(await screen.findByText("Alumni profile")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    const calls = callsTo(CONVERT_URL);
+    expect(calls).toHaveLength(1);
+    const init = calls[0][1] as RequestInit;
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({
+      graduation_date: "2026-05-09",
+    });
+    expect(init.headers).toMatchObject({ Authorization: "Bearer token" });
+    expect(knownMe()?.role).toBe("alumni");
+    expect(await screen.findByText("Take the alumni survey")).toBeInTheDocument();
+  });
+
+  it("still switches if the refetch after converting fails", async () => {
+    stubBackend({ failAfterConvert: true });
+    renderPage();
+    const { user, input, submit } = await openConvert();
+
+    fireEvent.change(input, { target: { value: "2026-05-09" } });
+    await user.click(submit);
+
+    expect(await screen.findByText("Alumni profile")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+  });
+
+  it("sends nothing on Cancel", async () => {
+    stubBackend();
+    renderPage();
+    const { user, dialog, input } = await openConvert();
+
+    fireEvent.change(input, { target: { value: "2026-05-09" } });
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(callsTo(CONVERT_URL)).toHaveLength(0);
+    expect(screen.getByText("Student profile")).toBeInTheDocument();
+  });
+
+  it("shows an error in the modal and keeps it open", async () => {
+    stubBackend({
+      convert: {
+        status: 400,
+        body: { graduation_date: ["Graduation date cannot be in the future."] },
+      },
+    });
+    renderPage();
+    const { user, dialog, input, submit } = await openConvert();
+
+    fireEvent.change(input, { target: { value: "2026-05-09" } });
+    await user.click(submit);
+
+    expect(
+      await within(dialog).findByText(
+        "Graduation date cannot be in the future.",
+      ),
+    ).toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    expect(screen.getByText("Student profile")).toBeInTheDocument();
   });
 });
