@@ -43,6 +43,10 @@ const BADGE_TONES = {
   active: "bg-blue/20 text-ink",
   inactive: "bg-pink/15 text-pink",
   flag: "bg-pink/15 text-pink",
+  // Roles. Not blue or pink: those mean status.
+  admin: "bg-amber-400/15 text-amber-200",
+  alumni: "bg-violet-400/15 text-violet-200",
+  student: "bg-teal-400/15 text-teal-200",
 };
 
 export function Badge({

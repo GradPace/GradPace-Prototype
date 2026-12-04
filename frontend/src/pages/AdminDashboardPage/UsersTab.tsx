@@ -11,6 +11,13 @@ import { Badge, Button, Card, Table, Td, Th } from "./ui";
 
 const SEARCH_DEBOUNCE_MS = 300;
 
+// Badge color for each role. Any other role stays neutral.
+const ROLE_TONES = new Map<string | null, "admin" | "alumni" | "student">([
+  ["admin", "admin"],
+  ["alumni", "alumni"],
+  ["student", "student"],
+]);
+
 // What the list was last loaded for, so "loading" is simply "the result is
 // for some other search/page" - no separate flag to keep in step.
 type Loaded =
@@ -157,7 +164,9 @@ export default function UsersTab() {
                       <Td>{fullName(user)}</Td>
                       <Td className="text-slate">{user.email}</Td>
                       <Td>
-                        <Badge>{roleLabel(user.role)}</Badge>
+                        <Badge tone={ROLE_TONES.get(user.role)}>
+                          {roleLabel(user.role)}
+                        </Badge>
                       </Td>
                       <Td className="whitespace-nowrap text-slate">
                         {new Date(user.date_joined).toLocaleDateString()}
