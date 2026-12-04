@@ -11,6 +11,7 @@ dependencies = [
     "drf-spectacular>=0.30.0",
     "english-words>=2.0.2",
     "pdfplumber>=0.11.10",
+    "stripe>=17.1.0",
 ]
 
 [dependency-groups]

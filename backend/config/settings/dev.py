@@ -7,6 +7,13 @@ from dotenv import load_dotenv
 from .base import *
 
 load_dotenv(BASE_DIR / 'config' / 'settings' / '.env.dev')
+# Per-developer secrets that must not be committed - gitignored (.env.*).
+# Today that's only the Stripe test keys (see backend/docs/billing-api.md).
+load_dotenv(BASE_DIR / 'config' / 'settings' / '.env.local')
+
+# Billing is off (endpoints answer 503) until these are set in .env.local.
+STRIPE_SECRET_KEY = os.environ.get('STRIPE_SECRET_KEY', '')
+STRIPE_WEBHOOK_SECRET = os.environ.get('STRIPE_WEBHOOK_SECRET', '')
 
 DEBUG = True
 ALLOWED_HOSTS = ['*']

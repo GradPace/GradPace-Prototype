@@ -34,3 +34,8 @@ MAILERS = {
 }
 
 FRONTEND_URL = 'http://localhost:3000'
+
+# Dummy values - billing/tests mock every Stripe call (billing/gateway.py),
+# and sign their own webhook payloads with this secret.
+STRIPE_SECRET_KEY = 'sk_test_dummy'
+STRIPE_WEBHOOK_SECRET = 'whsec_test_dummy'

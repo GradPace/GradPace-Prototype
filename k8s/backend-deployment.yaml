@@ -45,6 +45,12 @@ spec:
               value: /run/secrets/email-host-password/password
             - name: TURNSTILE_SECRET_KEY_FILE
               value: /run/secrets/turnstile-secret-key/secret-key
+            # Stripe TEST MODE keys (billing app). Optional - see the
+            # `stripe` volume below and config/settings/prod.py.
+            - name: STRIPE_SECRET_KEY_FILE
+              value: /run/secrets/stripe/secret-key
+            - name: STRIPE_WEBHOOK_SECRET_FILE
+              value: /run/secrets/stripe/webhook-secret
           ports:
             - containerPort: 8000
           volumeMounts:
@@ -62,6 +68,9 @@ spec:
               readOnly: true
             - name: turnstile-secret-key
               mountPath: /run/secrets/turnstile-secret-key
+              readOnly: true
+            - name: stripe
+              mountPath: /run/secrets/stripe
               readOnly: true
           readinessProbe:
             httpGet:
@@ -104,3 +113,9 @@ spec:
         - name: turnstile-secret-key
           secret:
             secretName: turnstile-secret-key
+        # Optional so the backend still starts before the Secret exists -
+        # billing endpoints just answer 503 until it does.
+        - name: stripe
+          secret:
+            secretName: stripe
+            optional: true

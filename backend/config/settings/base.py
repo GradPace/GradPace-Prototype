@@ -43,6 +43,7 @@ INSTALLED_APPS = [
     'benchmarks',
     'intelligence',
     'surveys',
+    'billing',
 ]
 
 MIDDLEWARE = [
@@ -177,6 +178,25 @@ SPECTACULAR_SETTINGS = {
 
 # djangorestframework-simplejwt
 # https://django-rest-framework-simplejwt.readthedocs.io/en/latest/settings.html
+
+
+# Subscriptions (billing app) - simulated payments through Stripe's TEST MODE.
+# billing/gateway.py refuses any key that isn't a test-mode key, so no real
+# card is ever charged. Empty key = billing endpoints answer 503. Each
+# environment's module sets the real values (dev.py, prod.py, test.py).
+STRIPE_SECRET_KEY = ''
+STRIPE_WEBHOOK_SECRET = ''
+# The Stripe Price every checkout uses, found by this lookup key rather than
+# by ID so each Stripe account works without extra config. Created by
+# `manage.py setup_stripe` from BILLING_PRICE_CENTS.
+BILLING_PRICE_LOOKUP_KEY = 'gradpace_semester'
+# One price for students and alumni alike: $30 per semester.
+BILLING_PRICE_CENTS = 3000
+BILLING_CURRENCY = 'usd'
+# The two semester billing dates, (name, month, day), in TIME_ZONE. Must be
+# six months apart: the Stripe Price renews every 6 months from whichever of
+# these comes next after signup (billing/terms.py).
+BILLING_TERMS = (('Spring', 1, 1), ('Fall', 7, 1))
 
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=60),
