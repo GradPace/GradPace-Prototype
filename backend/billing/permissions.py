@@ -1,6 +1,6 @@
-"""Hooks for gating features on a paid subscription. Nothing uses them yet.
-What a subscription unlocks hasn't been decided. To put a view behind the
-paywall:
+"""Gating features on a paid subscription. Behind the paywall today: the
+Events page's endpoints (intelligence/views.py - event list, recommendation,
+chat). To put another view behind it:
 
     from billing.permissions import HasActiveSubscription
 
@@ -37,9 +37,14 @@ def has_active_subscription(user):
 
 
 class HasActiveSubscription(permissions.BasePermission):
-    """Only users with a paid-up subscription (admins always pass)."""
+    """Only users with a paid-up subscription (admins always pass). The 403
+    body carries `code` so the frontend can tell "subscribe to see this"
+    apart from any other 403 and send the user to the subscription page."""
 
-    message = 'An active subscription is required.'
+    message = {
+        'detail': 'An active subscription is required.',
+        'code': 'subscription_required',
+    }
 
     def has_permission(self, request, view):
         return has_active_subscription(request.user)

@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 
 from accounts.models import StudentProfile
 from accounts.permissions import IsAdmin
+from billing.permissions import HasActiveSubscription
 
 from . import data_health, event_facts, events, places
 from .llm import LLMUnavailable, chat_json
@@ -278,8 +279,17 @@ def get_profile(user):
         return None
 
 
+# The Events page is a paid feature: its endpoints (list, recommendation,
+# chat) answer 403 `subscription_required` without an active subscription
+# (billing/permissions.py). Admins always pass.
+EVENTS_PAGE_PERMISSIONS = [permissions.IsAuthenticated, HasActiveSubscription]
+
+
 class EventListView(APIView):
-    """Upcoming Hampton Roads events (the mock data), soonest first."""
+    """Upcoming Hampton Roads events (the mock data), soonest first.
+    Subscribers only."""
+
+    permission_classes = EVENTS_PAGE_PERMISSIONS
 
     @extend_schema(responses={200: EventSerializer(many=True)})
     def get(self, request):
@@ -290,8 +300,10 @@ class EventRecommendationView(APIView):
     """The one event recommended to the logged-in student, ranked on their
     skill gaps (for their target job), the event date and distance, with the
     model's reason. Falls back to a templated reason if the model is down.
-    404 without a student profile, or when no upcoming events are left."""
+    404 without a student profile, or when no upcoming events are left.
+    Subscribers only."""
 
+    permission_classes = EVENTS_PAGE_PERMISSIONS
     throttle_scope = 'llm'
 
     @extend_schema(responses={200: EventRecommendationSerializer})
@@ -392,8 +404,9 @@ class EventChatView(APIView):
     that). The model must say which event field its answer comes from; if none
     does, the student gets a fixed "not in the details" reply and the question
     isn't used up. A failed model call isn't counted either. 404 for an
-    unknown or past event."""
+    unknown or past event. Subscribers only."""
 
+    permission_classes = EVENTS_PAGE_PERMISSIONS
     throttle_scope = 'llm'
 
     def _event(self, event_id):
