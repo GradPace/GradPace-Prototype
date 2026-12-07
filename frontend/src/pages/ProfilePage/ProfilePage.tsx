@@ -1,7 +1,13 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../../components/Navbar/Navbar";
 import { ApiError, apiGet } from "../../lib/api/api";
+import { rememberMe, type Me } from "../../lib/api/me";
+import {
+  convertToAlumni,
+  getMySurvey,
+  type SurveyResponse,
+} from "../../lib/api/survey";
 import profileIcon from "../../assets/profile-icon.png";
 import educationIcon from "../../assets/education.png";
 import bookIcon from "../../assets/book.png";
@@ -49,20 +55,49 @@ function readinessLabel(score: number): string {
   return "Just beginning";
 }
 
-function formatDateTime(iso: string | undefined): string | null {
-  if (!iso) return null;
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
-  const day = date.toLocaleDateString("en-US", {
+function formatDate(date: Date): string {
+  return date.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
   });
+}
+
+function formatDateTime(iso: string | undefined): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  const day = formatDate(date);
   const time = date.toLocaleTimeString("en-US", {
     hour: "numeric",
     minute: "2-digit",
   });
   return `${day} at ${time}`;
+}
+
+// The earliest graduation date the backend accepts
+const EARLIEST_GRADUATION = "1900-01-01";
+
+// Today as YYYY-MM-DD in Eastern time - the backend checks the same day
+function easternToday(): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const get = (type: string) => parts.find((p) => p.type === type)?.value;
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+// The date input only ever gives "" or a real date. Its min and max don't
+// stop someone typing a date outside them.
+function isValidGraduation(date: string, today: string): boolean {
+  return (
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    date >= EARLIEST_GRADUATION &&
+    date <= today
+  );
 }
 
 function capitalize(name: string): string {
@@ -104,6 +139,21 @@ export default function ProfilePage2() {
       });
   }, [navigate]);
 
+  // After converting. The conversion is already saved, so a failed refetch
+  // isn't an error - the page still switches.
+  async function handleConverted() {
+    await Promise.all([
+      apiGet<Me>("/api/auth/me/")
+        .then(rememberMe)
+        .catch(() => {}),
+      apiGet<StudentProfile>("/api/auth/profile/")
+        .then(setProfile)
+        .catch(() =>
+          setProfile((old) => old && { ...old, graduated: true }),
+        ),
+    ]);
+  }
+
   return (
     <div className="min-h-screen bg-canvas font-sans text-ink">
       <Navbar />
@@ -118,6 +168,7 @@ export default function ProfilePage2() {
             profile={profile}
             readiness={readiness}
             readinessError={readinessError}
+            onConverted={handleConverted}
           />
         )}
       </main>
@@ -129,14 +180,18 @@ function Dashboard({
   profile,
   readiness,
   readinessError,
+  onConverted,
 }: {
   profile: StudentProfile;
   readiness: Readiness | null;
   readinessError: string | null;
+  onConverted: () => Promise<void>;
 }) {
   const firstName = capitalize(profile.first_name);
   const fullName = `${firstName} ${capitalize(profile.last_name)}`;
   const lastUpdated = formatDateTime(profile.updated_at);
+  const isAlum = profile.graduated;
+  const [showConvert, setShowConvert] = useState(false);
 
   return (
     <>
@@ -153,23 +208,46 @@ function Dashboard({
           </p>
         </div>
 
-        <div className="mr-8 flex items-center gap-3">
+        <div className="mr-8 flex flex-wrap items-center gap-3">
+          {!isAlum && (
+            <button
+              type="button"
+              onClick={() => setShowConvert(true)}
+              className="rounded-full border border-blue px-4 py-2 text-sm font-medium text-blue transition-colors hover:bg-blue hover:text-white"
+            >
+              Convert to alumni
+            </button>
+          )}
           <div className="mx-1 h-10 w-px bg-line" />
           <div className="flex items-center gap-3">
             <Avatar size="sm" />
             <div className="leading-tight">
               <p className="text-sm font-medium text-ink">{fullName}</p>
-              <p className="text-xs text-slate">Student</p>
+              <p className="text-xs text-slate">
+                {isAlum ? "Alumni" : "Student"}
+              </p>
             </div>
           </div>
         </div>
       </header>
 
+      {showConvert && (
+        <ConvertModal
+          onClose={() => setShowConvert(false)}
+          onConverted={onConverted}
+        />
+      )}
+
       {/* Top row */}
       <section className="mt-8 grid gap-6 lg:grid-cols-3">
-        {/* Student profile */}
+        {/* Student / alumni profile */}
         <Card>
-          <CardTitle>Student profile</CardTitle>
+          <div className="flex items-center justify-between gap-2">
+            <CardTitle>
+              {isAlum ? "Alumni profile" : "Student profile"}
+            </CardTitle>
+            {isAlum && <Pill>Graduated</Pill>}
+          </div>
           <div className="mt-5 flex items-center gap-4">
             <Avatar size="lg" />
             <div>
@@ -191,6 +269,12 @@ function Dashboard({
         </Card>
       </section>
 
+      {isAlum && (
+        <section className="mt-6">
+          <SurveyCard />
+        </section>
+      )}
+
       {/* Bottom row */}
       <section className="mt-6">
         {/* Readiness over time */}
@@ -206,6 +290,140 @@ function Dashboard({
         </Card>
       </section>
     </>
+  );
+}
+
+function SurveyCard() {
+  const [survey, setSurvey] = useState<SurveyResponse | null>(null);
+  const [notTaken, setNotTaken] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    getMySurvey()
+      .then(setSurvey)
+      .catch((err) => {
+        if (err instanceof ApiError && err.status === 404) setNotTaken(true);
+        else setFailed(true);
+      });
+  }, []);
+
+  return (
+    <Card>
+      <CardTitle>Alumni survey</CardTitle>
+      {!survey && !notTaken && !failed && (
+        <p className="mt-4 text-sm text-slate">Loading...</p>
+      )}
+      {failed && (
+        <p className="mt-4 text-sm text-pink">
+          Could not load your survey status.
+        </p>
+      )}
+      {survey && (
+        <p className="mt-4 text-sm text-slate">
+          You submitted the survey on{" "}
+          {formatDate(new Date(survey.submitted_at))}. Thanks!
+        </p>
+      )}
+      {notTaken && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
+          <p className="text-sm text-slate">
+            Tell us about your job and skills to help current students prepare.
+          </p>
+          <Link
+            to="/alumni-survey"
+            className="rounded-full bg-blue px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue/90"
+          >
+            Take the alumni survey
+          </Link>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function ConvertModal({
+  onClose,
+  onConverted,
+}: {
+  onClose: () => void;
+  onConverted: () => Promise<void>;
+}) {
+  const inputId = useId();
+  const [date, setDate] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const today = easternToday();
+  const valid = isValidGraduation(date, today);
+
+  // Stays open while sending, so the result isn't missed
+  function close() {
+    if (!sending) onClose();
+  }
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!valid || sending) return;
+    setSending(true);
+    setError(null);
+    try {
+      await convertToAlumni(date);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not convert.");
+      setSending(false);
+      return;
+    }
+    await onConverted();
+    onClose();
+  }
+
+  return (
+    <Modal title="Convert to alumni" onClose={close}>
+      <form onSubmit={handleSubmit} noValidate>
+        <p className="text-sm text-slate">
+          Your profile, classes, skills and certificates all stay. You
+          can&apos;t switch back to a student account yourself.
+        </p>
+        <label
+          htmlFor={inputId}
+          className="mt-5 block text-sm font-medium text-ink"
+        >
+          Graduation date
+        </label>
+        <input
+          id={inputId}
+          type="date"
+          required
+          min={EARLIEST_GRADUATION}
+          max={today}
+          value={date}
+          disabled={sending}
+          onChange={(event) => setDate(event.target.value)}
+          className="mt-2 w-full rounded-md border border-line bg-transparent px-3 py-2 text-sm text-ink outline-none [color-scheme:dark] focus:border-blue"
+        />
+        {error && (
+          <p role="alert" className="mt-3 text-sm text-pink">
+            {error}
+          </p>
+        )}
+        <div className="mt-6 flex justify-end gap-3">
+          <button
+            type="button"
+            onClick={close}
+            disabled={sending}
+            className="rounded-full border border-line px-4 py-2 text-sm font-medium text-ink disabled:opacity-50"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!valid || sending}
+            className="rounded-full bg-blue px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue/90 disabled:opacity-50"
+          >
+            {sending ? "Converting..." : "Convert"}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
