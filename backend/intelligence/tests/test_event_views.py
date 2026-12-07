@@ -32,18 +32,6 @@ def setup(db):
         yield
 
 
-@pytest.fixture(autouse=True)
-def lenient_grounding(request):
-    """Most tests fake the model with throwaway answers ('ok'), so skip the
-    check that an answer matches its cited field - except where a test is
-    marked real_grounding."""
-    if request.node.get_closest_marker('real_grounding'):
-        yield
-    else:
-        with mock.patch('intelligence.views.event_facts.grounded', return_value=True):
-            yield
-
-
 @pytest.fixture
 def student(db):
     """A Yorktown student aiming for Software Developers, with no skills yet -
@@ -530,15 +518,14 @@ def test_the_model_prompt_lists_every_event_field_and_its_name(client, student):
     assert list(schema['properties']) == ['on_topic', 'found_in', 'answer']
 
 
-def test_not_in_the_details_gets_a_fixed_reply_and_is_not_counted(client, student):
-    with model(answer('Lunch will be catered by Joe.', found_in='none')):
+def test_an_answer_with_no_cited_field_is_kept_and_counted(client, student):
+    with model(answer("I don't have lunch details, but the agenda runs midday.", found_in='none')):
         response = ask(client, student, 'Is lunch provided?')
 
     exchange = response.json()['exchanges'][0]
-    assert exchange['source'] == 'unknown'
-    assert exchange['answer'] == "That isn't in the event details, so I can't say."
-    assert 'Joe' not in json.dumps(response.json())
-    assert response.json()['chats_remaining'] == 3
+    assert exchange['source'] == 'model'
+    assert exchange['answer'] == "I don't have lunch details, but the agenda runs midday."
+    assert response.json()['chats_remaining'] == 2
 
 
 def test_a_found_in_outside_the_schema_is_503_and_not_saved(client, student):
@@ -558,10 +545,9 @@ def test_the_model_answer_is_kept_and_counted_when_it_names_a_field(client, stud
     assert response.json()['chats_remaining'] == 2
 
 
-# --- grounding and the 3-question race ---
+# --- the 3-question race ---
 
 
-@pytest.mark.real_grounding
 def test_an_answer_that_matches_its_cited_field_is_kept(client, student):
     text = 'Hands-on sessions on designing relational schemas and tuning SQL queries.'
     with model(answer(text, found_in='description')):
@@ -569,18 +555,6 @@ def test_an_answer_that_matches_its_cited_field_is_kept(client, student):
 
     assert response.json()['exchanges'][0]['answer'] == text
     assert response.json()['exchanges'][0]['source'] == 'model'
-
-
-@pytest.mark.real_grounding
-def test_an_invented_answer_that_names_a_real_field_is_replaced_and_not_counted(client, student):
-    with model(answer('Lunch is catered by Joe for 400 attendees.', found_in='description')):
-        response = ask(client, student, 'What is it?')
-
-    exchange = response.json()['exchanges'][0]
-    assert exchange['answer'] == "That isn't in the event details, so I can't say."
-    assert exchange['source'] == 'unknown'
-    assert response.json()['chats_remaining'] == 3
-    assert EventChat.objects.get().found_in == 'none'
 
 
 def test_a_question_asked_while_another_is_answering_cannot_pass_the_limit(client, student):
