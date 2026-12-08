@@ -120,19 +120,19 @@ export default function SubscriptionPage() {
     );
 
   return (
-    <div className="min-h-screen bg-canvas text-slate">
+    <div className="min-h-screen bg-canvas font-sans text-ink">
       <Navbar />
 
-      <main className="mx-auto max-w-4xl px-8 py-12">
+      <main className="mx-auto max-w-4xl px-8 pt-2 pb-12">
         <div className="mb-8">
-          <h1 className="text-3xl font-semibold text-blue">Subscription</h1>
-          <p className="mt-2 text-sm text-blue/70">
+          <h1 className="text-3xl font-semibold text-ink">Subscription</h1>
+          <p className="mt-1 text-sm text-slate">
             One GradPace membership for students and alumni.
           </p>
         </div>
 
-        <p className="mb-6 rounded-lg border border-line bg-white/60 px-4 py-3 text-sm text-slate">
-          <span className="font-medium text-blue">Test mode:</span> no real
+        <p className="mb-6 rounded-2xl border border-line bg-surface px-4 py-3 text-sm text-slate">
+          <span className="font-medium text-ink">Test mode:</span> no real
           charges. Pay with card{" "}
           <span className="font-mono">4242 4242 4242 4242</span>, any future
           expiry date and any CVC.
@@ -222,17 +222,17 @@ function MembershipCard({
   }
 
   return (
-    <div className="flex flex-col justify-between rounded-lg border border-line bg-white p-6">
+    <div className="flex flex-col justify-between rounded-2xl border border-line bg-surface p-6">
       <div>
         <span className="inline-block rounded bg-blue/10 px-2.5 py-1 text-xs font-medium text-blue">
           {badge ?? "Students and alumni"}
         </span>
-        <h2 className="mt-4 text-xl font-semibold text-blue">
+        <h2 className="mt-4 text-xl font-semibold text-ink">
           GradPace Membership
         </h2>
-        <p className="mt-2 text-3xl font-bold text-blue">
+        <p className="mt-2 text-3xl font-bold text-ink">
           {price}{" "}
-          <span className="text-sm font-normal text-blue/70">/ semester</span>
+          <span className="text-sm font-normal text-slate">/ semester</span>
         </p>
         <p className="mt-3 text-sm text-slate">{message}</p>
       </div>
@@ -262,14 +262,14 @@ function HowBillingWorks({
 }) {
   const price = formatPrice(subscription.price_cents, subscription.currency);
   return (
-    <div className="mt-10 rounded-lg border border-line bg-white/60 p-6">
-      <h2 className="text-base font-medium text-blue">How billing works</h2>
+    <div className="mt-10 rounded-2xl border border-line bg-surface p-6">
+      <h2 className="text-lg font-semibold text-ink">How billing works</h2>
       <p className="mt-2 text-sm leading-relaxed text-slate">
         Membership is {price} per semester, the same for students and alumni.
         Everyone is billed on the same two dates: January 1 for Spring and July
         1 for Fall. If you join partway through a semester, your first charge
         covers only the rest of that semester. The next billing date is{" "}
-        <span className="font-medium text-blue">
+        <span className="font-medium text-ink">
           {formatBillingDate(subscription.next_billing_date)}
         </span>
         .
@@ -282,53 +282,62 @@ function HowBillingWorks({
   );
 }
 
+// Table cells styled like the admin dashboard's (AdminDashboardPage/ui.tsx).
+const TH =
+  "border-b border-line px-3 py-2 text-xs font-medium tracking-wide text-slate uppercase";
+const TD = "border-b border-line px-3 py-3 text-ink";
+
 function PaymentHistory({ payments }: { payments: Payment[] }) {
   return (
     <div className="mt-10">
-      <h2 className="text-base font-medium text-blue">Payment history</h2>
-      <table className="mt-3 w-full text-left text-sm">
-        <thead className="text-blue/70">
-          <tr>
-            <th className="py-2 font-medium">Date</th>
-            <th className="py-2 font-medium">Covers</th>
-            <th className="py-2 font-medium">Amount</th>
-            <th className="py-2 font-medium">Status</th>
-            <th className="py-2 font-medium">Receipt</th>
-          </tr>
-        </thead>
-        <tbody>
-          {payments.map((payment) => (
-            <tr key={payment.id} className="border-t border-line">
-              <td className="py-2">{formatBillingDate(payment.created_at)}</td>
-              <td className="py-2">
-                {payment.period_start && payment.period_end
-                  ? `${formatBillingDate(payment.period_start)} - ${formatBillingDate(payment.period_end)}`
-                  : "-"}
-              </td>
-              <td className="py-2">
-                {formatPrice(payment.amount_cents, payment.currency)}
-              </td>
-              <td className="py-2">
-                {payment.status === "paid" ? "Paid" : "Failed"}
-              </td>
-              <td className="py-2">
-                {payment.hosted_invoice_url ? (
-                  <a
-                    href={payment.hosted_invoice_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-blue underline"
-                  >
-                    View
-                  </a>
-                ) : (
-                  "-"
-                )}
-              </td>
+      <h2 className="text-lg font-semibold text-ink">Payment history</h2>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead>
+            <tr>
+              <th className={TH}>Date</th>
+              <th className={TH}>Covers</th>
+              <th className={TH}>Amount</th>
+              <th className={TH}>Status</th>
+              <th className={TH}>Receipt</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {payments.map((payment) => (
+              <tr key={payment.id}>
+                <td className={TD}>
+                  {formatBillingDate(payment.created_at)}
+                </td>
+                <td className={TD}>
+                  {payment.period_start && payment.period_end
+                    ? `${formatBillingDate(payment.period_start)} - ${formatBillingDate(payment.period_end)}`
+                    : "-"}
+                </td>
+                <td className={TD}>
+                  {formatPrice(payment.amount_cents, payment.currency)}
+                </td>
+                <td className={TD}>
+                  {payment.status === "paid" ? "Paid" : "Failed"}
+                </td>
+                <td className={TD}>
+                  {payment.hosted_invoice_url ? (
+                    <a
+                      href={payment.hosted_invoice_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-blue underline"
+                    >
+                      View
+                    </a>
+                  ) : (
+                    "-"
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
