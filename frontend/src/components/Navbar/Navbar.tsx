@@ -45,6 +45,12 @@ export default function Navbar() {
               >
                 Events
               </Link>
+              <Link
+                to="/subscription"
+                className="text-blue/70 transition-colors hover:text-blue"
+              >
+                Subscription
+              </Link>
             </>
           ) : (
             <>
