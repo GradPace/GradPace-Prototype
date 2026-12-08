@@ -128,3 +128,29 @@ def test_rank_excludes_past_events():
 
 def test_rank_is_empty_once_every_event_has_passed():
     assert events.rank_events([], 'Norfolk, VA', date(2030, 1, 1)) == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(('level', 'gap_left'), [('expert', False), ('intermediate', True)])
+def test_a_skill_area_with_no_gap_leaves_none_for_its_other_tools(level, gap_left):
+    """Databases is one group (SQL, PostgreSQL, NoSQL) scored on its best tool,
+    so once PostgreSQL earns all the area's points SQL isn't a gap to recommend for."""
+    from accounts.factories import StudentProfileFactory
+    from accounts.models import Skill
+    from intelligence.factories import JobFactory, JobPostingFactory, JobSkillFactory
+
+    job = JobFactory(title='Software Developers', soc_code='15-1252')
+    sql = JobSkillFactory(job=job, name='Structured query language SQL', skill_type='software')
+    pg = JobSkillFactory(job=job, name='PostgreSQL', skill_type='software')
+    JobPostingFactory(job=job, seniority='entry', skills=[sql, pg])
+    student = StudentProfileFactory(
+        uni='Old Dominion University', location='Norfolk, VA', target_job=job
+    )
+    Skill.objects.create(
+        student=student, name='Structured query language SQL', proficiency_level=level
+    )
+
+    labels = [g['label'] for g in events.student_gaps(student)]
+
+    assert ('PostgreSQL' in labels) is gap_left
+    assert ('SQL' in labels) is gap_left
