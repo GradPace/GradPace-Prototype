@@ -12,8 +12,9 @@ import pytest
 from django.core.cache import cache
 from django.utils import timezone
 
-from accounts.factories import StudentProfileFactory, UserFactory
+from accounts.factories import AdminUserFactory, StudentProfileFactory, UserFactory
 from accounts.tests.helpers import login
+from billing.factories import SubscriptionFactory
 from intelligence import events as events_module
 from intelligence.factories import JobFactory, JobPostingFactory, JobSkillFactory
 from intelligence.models import EventChat
@@ -40,7 +41,18 @@ def student(db):
     git = JobSkillFactory(job=job, name='Git', skill_type='software')
     sql = JobSkillFactory(job=job, name='Structured query language SQL', skill_type='software')
     JobPostingFactory(job=job, seniority='entry', skills=[git, sql])
-    return StudentProfileFactory(location='Yorktown, VA', target_job=job)
+    return subscribed(StudentProfileFactory(location='Yorktown, VA', target_job=job))
+
+
+def subscribed(profile):
+    """The Events page is a paid feature (billing/permissions.py)."""
+    SubscriptionFactory(user=profile.user)
+    return profile
+
+
+def subscriber():
+    """A subscribed user with no student profile."""
+    return SubscriptionFactory().user
 
 
 def auth(client, user):
@@ -100,7 +112,7 @@ def test_recommendation_requires_authentication(client):
 
 
 def test_recommendation_is_404_without_a_student_profile(client):
-    response = client.get('/api/intelligence/events/recommendation/', **auth(client, UserFactory()))
+    response = client.get('/api/intelligence/events/recommendation/', **auth(client, subscriber()))
 
     assert response.status_code == 404
 
@@ -160,7 +172,7 @@ def test_recommendation_falls_back_when_the_model_picks_an_unlisted_event(client
 
 
 def test_recommendation_without_a_target_job_still_works_on_date_and_distance(client):
-    student = StudentProfileFactory(location='Norfolk, VA')
+    student = subscribed(StudentProfileFactory(location='Norfolk, VA'))
 
     with model_down():
         response = client.get(
@@ -311,7 +323,7 @@ def test_a_reply_without_an_answer_is_503_and_not_counted(client, student):
 
 
 def test_the_limit_is_per_student_and_per_event(client, student):
-    other = StudentProfileFactory()
+    other = subscribed(StudentProfileFactory())
     for _ in range(3):
         EventChat.objects.create(user=student.user, event_id=DATACORE, question='Q', answer='A')
 
@@ -345,7 +357,7 @@ def test_chat_post_needs_a_student_profile(client):
         CHAT_URL,
         {'question': 'Hi?'},
         content_type='application/json',
-        **auth(client, UserFactory()),
+        **auth(client, subscriber()),
     )
 
     assert response.status_code == 404
@@ -595,3 +607,56 @@ def test_an_abandoned_reservation_stops_counting_after_a_while(student):
     EventChat.objects.filter(pk=stuck.pk).update(created_at=timezone.now() - timedelta(minutes=5))
 
     assert chats_remaining(student.user, DATACORE) == 3
+
+
+# --- paywall (billing/permissions.py) ---
+
+EVENTS_PAGE_URLS = [
+    '/api/intelligence/events/',
+    '/api/intelligence/events/recommendation/',
+    CHAT_URL,
+]
+
+
+@pytest.mark.parametrize('url', EVENTS_PAGE_URLS)
+def test_events_page_needs_a_subscription(client, url):
+    response = client.get(url, **auth(client, UserFactory()))
+
+    assert response.status_code == 403
+    assert response.json() == {
+        'detail': 'An active subscription is required.',
+        'code': 'subscription_required',
+    }
+
+
+def test_chat_post_needs_a_subscription(client):
+    profile = StudentProfileFactory()  # a student who never subscribed
+    with model('unused') as urlopen:
+        response = client.post(
+            CHAT_URL,
+            {'question': 'Hi?'},
+            content_type='application/json',
+            **auth(client, profile.user),
+        )
+
+    assert response.status_code == 403
+    urlopen.assert_not_called()
+    assert EventChat.objects.count() == 0
+
+
+@pytest.mark.parametrize('sub_status', ['canceled', 'past_due', 'incomplete', 'none'])
+def test_lapsed_or_unfinished_subscription_is_locked_out(client, sub_status):
+    user = SubscriptionFactory(status=sub_status).user
+    response = client.get('/api/intelligence/events/', **auth(client, user))
+    assert response.status_code == 403
+
+
+def test_canceled_subscription_keeps_access_until_the_semester_ends(client):
+    user = SubscriptionFactory(status='active', cancel_at_period_end=True).user
+    response = client.get('/api/intelligence/events/', **auth(client, user))
+    assert response.status_code == 200
+
+
+def test_admins_see_events_without_subscribing(client):
+    response = client.get('/api/intelligence/events/', **auth(client, AdminUserFactory()))
+    assert response.status_code == 200

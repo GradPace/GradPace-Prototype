@@ -166,6 +166,23 @@ DEFAULT_FROM_EMAIL = get_secret('DEFAULT_FROM_EMAIL', 'noreply@gradpace.steyaert
 # Where accounts.views.PasswordResetRequestView points the reset link.
 FRONTEND_URL = get_secret('FRONTEND_URL', 'https://gradpace.steyaert.xyz')
 
+# Stripe TEST MODE keys (billing app) - the `stripe` Secret, see
+# k8s/examples/secrets.example-stripe.yaml. Optional: without it billing
+# endpoints answer 503 and the rest of the site is unaffected.
+
+
+def _optional_secret(secret_id):
+    # The Secret's volume is `optional: true` in k8s/backend-deployment.yaml,
+    # so before anyone creates it *_FILE points at a file that isn't there.
+    try:
+        return get_secret(secret_id, '')
+    except FileNotFoundError:
+        return ''
+
+
+STRIPE_SECRET_KEY = _optional_secret('STRIPE_SECRET_KEY')
+STRIPE_WEBHOOK_SECRET = _optional_secret('STRIPE_WEBHOOK_SECRET')
+
 
 LOGGING = {
     'version': 1,
