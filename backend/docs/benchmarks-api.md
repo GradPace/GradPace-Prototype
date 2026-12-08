@@ -219,8 +219,33 @@ postings - those are ranked after the rest and should be shown with a caveat.
 ## Demo students
 
 `uv run manage.py seed_demo_students --password <password>` (after `migrate`)
-creates four ODU / Norfolk students targeting Software Developers - Alex
-(about 71), Priya (about 33), Marcus (about 7), and Jordan (about 13, but about 43
-for Data Scientists - shows off best-fit). Logins are
-`demo.alex@example.com`, `demo.priya@example.com`, `demo.marcus@example.com`,
-`demo.jordan@example.com`. Safe to rerun: it resets them.
+creates four ODU / Norfolk students targeting Software Developers, one in each
+readiness band the dashboard shows (scored with the ODU scoring config, so
+courses and certificates count): Alex (about 89, Career ready), Priya (about 63,
+Building momentum), Jordan (about 43, Getting started, but fits Data Scientists
+best - shows off best-fit) and Marcus (about 7, Just beginning). It also creates
+Taylor, a verified account with no profile, so logging in goes straight to
+profile setup for the demo's live data entry.
+
+Logins are `demo.alex@example.com`, `demo.priya@example.com`,
+`demo.jordan@example.com`, `demo.marcus@example.com` and
+`demo.taylor@example.com`, all with the given password, a verified email and an
+active subscription (the Events page is a paid feature; the subscription is
+only a local row, with nothing in Stripe behind it).
+
+Safe to rerun, and that's how to reset between rehearsals: every account goes
+back to the definitions in the command, including undoing a conversion to
+alumni, deleting Taylor's profile, and clearing event chat questions.
+
+`uv run manage.py seed_demo_alumni` adds twelve alumni with survey responses
+for the admin Survey results tab (helpfulness averages 4.0). They have unusable
+passwords. IT services has two responses, so a third (the story student's)
+makes its averages appear.
+
+Both refuse to run with `DEBUG` off unless given `--allow-production`.
+
+In production, an admin runs both from the admin dashboard instead: Settings
+tab, **Demo data**, type the demo students' password (it has to meet the
+signup password rules) and click **Reset demo data**. That's
+`POST /api/auth/admin/demo-data/` (admins only), which runs the same seed code
+and only touches the demo accounts. Clicking it again is the reset.

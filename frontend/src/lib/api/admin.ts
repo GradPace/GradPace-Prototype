@@ -142,6 +142,22 @@ export function updateSettings(changes: {
   return apiFetch<SiteSettings>('/api/auth/admin/settings/', changes, true, 'PATCH')
 }
 
+// POST /api/auth/admin/demo-data/ - creates or resets the class demo's
+// accounts (backend/accounts/views.py AdminDemoDataView). Only demo.*@example.com
+// accounts are touched.
+export interface DemoDataResult {
+  // The set-up demo students, with the readiness score each now has.
+  students: { email: string; readiness_score: number }[]
+  // The demo student with no profile, for entering data live.
+  story_student: string
+  alumni: number
+  alumni_helpfulness_average: number
+}
+
+export function resetDemoData(password: string): Promise<DemoDataResult> {
+  return apiFetch<DemoDataResult>('/api/auth/admin/demo-data/', { password }, true)
+}
+
 // The backend's PAGE_SIZE. Sent as `limit` so Prev/Next steps match the server.
 export const USERS_PAGE_SIZE = 50
 

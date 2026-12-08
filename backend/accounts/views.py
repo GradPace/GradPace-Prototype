@@ -36,6 +36,8 @@ from .serializers import (
     AlumniConversionResultSerializer,
     AlumniConversionSerializer,
     CertificateSerializer,
+    DemoDataResetSerializer,
+    DemoDataResultSerializer,
     LoginSerializer,
     LogoutSerializer,
     PasswordChangeSerializer,
@@ -596,3 +598,42 @@ class AdminSettingsView(generics.RetrieveUpdateAPIView):
 
     def perform_update(self, serializer):
         serializer.save(updated_by=self.request.user)
+
+
+class AdminDemoDataView(APIView):
+    """Admins only - creates or resets the class demo's accounts, the same as
+    running seed_demo_students and seed_demo_alumni (see
+    docs/benchmarks-api.md), so nobody needs shell access to the cluster.
+
+    Only touches the demo accounts (demo.*@example.com): every demo student
+    gets the given password and goes back to its definition, the story
+    student's profile is deleted, and the demo alumni's survey answers are
+    reset. Safe to repeat - that's how to reset between rehearsals."""
+
+    permission_classes = [permissions.IsAuthenticated, IsAdmin]
+
+    @extend_schema(request=DemoDataResetSerializer, responses={200: DemoDataResultSerializer})
+    def post(self, request):
+        # Imported here: the seed commands import from accounts too.
+        from benchmarks.management.commands import seed_demo_students
+        from surveys.management.commands import seed_demo_alumni
+
+        serializer = DemoDataResetSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            with transaction.atomic():
+                students, story_student = seed_demo_students.seed_students(
+                    serializer.validated_data['password']
+                )
+                alumni, helpfulness, _ = seed_demo_alumni.seed_alumni()
+        except (seed_demo_students.DemoDataError, seed_demo_alumni.DemoDataError) as error:
+            return Response({'detail': str(error)}, status=status.HTTP_409_CONFLICT)
+
+        result = {
+            'students': [{'email': email, 'readiness_score': score} for email, score in students],
+            'story_student': story_student,
+            'alumni': alumni,
+            'alumni_helpfulness_average': round(helpfulness, 2),
+        }
+        return Response(DemoDataResultSerializer(result).data)
