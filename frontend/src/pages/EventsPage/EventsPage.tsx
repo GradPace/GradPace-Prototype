@@ -1,7 +1,8 @@
 import { useEffect, useId, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../../components/Navbar/Navbar";
 import { ApiError, apiFetch, apiGet } from "../../lib/api/api";
+import { isSubscriptionRequired } from "../../lib/api/billing";
 
 // GET /api/intelligence/events/ - one upcoming event (EventSerializer)
 type Event = {
@@ -70,6 +71,8 @@ export default function EventsPage() {
   const navigate = useNavigate();
   const [events, setEvents] = useState<Event[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Events are a paid feature - the backend refuses non-subscribers.
+  const [locked, setLocked] = useState(false);
 
   useEffect(() => {
     apiGet<Event[]>("/api/intelligence/events/")
@@ -77,6 +80,8 @@ export default function EventsPage() {
       .catch((err) => {
         if (err instanceof ApiError && err.status === 401) {
           navigate("/login", { replace: true }); // not logged in / token expired
+        } else if (isSubscriptionRequired(err)) {
+          setLocked(true);
         } else {
           setError(
             err instanceof Error ? err.message : "Could not load events.",
@@ -95,44 +100,83 @@ export default function EventsPage() {
           Upcoming career events in Hampton Roads.
         </p>
 
-        <RecommendedEvent />
-
-        <h2 className="mt-10 text-xl font-semibold text-ink">
-          All upcoming events
-        </h2>
-        <div className="mt-4">
-          {error && <p className="text-sm text-pink">{error}</p>}
-
-          {!events && !error && (
-            <p className="text-sm text-slate">Loading...</p>
-          )}
-
-          {events && events.length === 0 && (
-            <p className="text-sm text-slate">No upcoming events.</p>
-          )}
-
-          {events && events.length > 0 && (
-            <ul className="grid gap-6 md:grid-cols-2">
-              {events.map((event) => (
-                <li
-                  key={event.id}
-                  className="rounded-2xl border border-line bg-surface p-6"
-                >
-                  <h2 className="text-lg font-semibold text-ink">
-                    {event.title}
-                  </h2>
-                  <p className="mt-1 text-sm text-slate">
-                    {event.date} · {event.time} · {event.location}
-                  </p>
-                  <p className="mt-3 text-sm text-ink">{event.description}</p>
-                  <EventDetails event={event} />
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+        {locked ? (
+          <LockedEvents />
+        ) : (
+          <EventsContent events={events} error={error} />
+        )}
       </main>
     </div>
+  );
+}
+
+// Shown instead of the events to a user without an active subscription.
+function LockedEvents() {
+  return (
+    <section className="mt-8 rounded-2xl border border-line bg-surface p-6">
+      <h2 className="text-xl font-semibold text-ink">
+        Events are part of GradPace Membership
+      </h2>
+      <p className="mt-2 text-sm text-slate">
+        Subscribe for $30 per semester to see upcoming career events, get an
+        event picked for you, and ask questions about each one.
+      </p>
+      <Link
+        to="/subscription"
+        className="mt-4 inline-block rounded-md bg-blue px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue/90"
+      >
+        See membership
+      </Link>
+    </section>
+  );
+}
+
+function EventsContent({
+  events,
+  error,
+}: {
+  events: Event[] | null;
+  error: string | null;
+}) {
+  return (
+    <>
+      <RecommendedEvent />
+
+      <h2 className="mt-10 text-xl font-semibold text-ink">
+        All upcoming events
+      </h2>
+      <div className="mt-4">
+        {error && <p className="text-sm text-pink">{error}</p>}
+
+        {!events && !error && (
+          <p className="text-sm text-slate">Loading...</p>
+        )}
+
+        {events && events.length === 0 && (
+          <p className="text-sm text-slate">No upcoming events.</p>
+        )}
+
+        {events && events.length > 0 && (
+          <ul className="grid gap-6 md:grid-cols-2">
+            {events.map((event) => (
+              <li
+                key={event.id}
+                className="rounded-2xl border border-line bg-surface p-6"
+              >
+                <h2 className="text-lg font-semibold text-ink">
+                  {event.title}
+                </h2>
+                <p className="mt-1 text-sm text-slate">
+                  {event.date} · {event.time} · {event.location}
+                </p>
+                <p className="mt-3 text-sm text-ink">{event.description}</p>
+                <EventDetails event={event} />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -157,6 +201,8 @@ function RecommendedEvent() {
             navigate("/profileSetup", { replace: true }); // no profile yet
           }
           // Otherwise no upcoming events - the list below says so.
+        } else if (isSubscriptionRequired(err)) {
+          // Not subscribed - the page shows LockedEvents instead.
         } else {
           setError(
             err instanceof Error

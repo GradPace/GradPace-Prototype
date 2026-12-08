@@ -79,7 +79,16 @@ function App() {
       />
       <Route path="/how-it-works" element={<HowItWorksPage />} />
       <Route path="/features" element={<FeaturesPage />} />
-      <Route path="/subscription" element={<SubscriptionPage />} />
+      <Route
+        path="/subscription"
+        element={
+          <RequireVerifiedEmail>
+            <RedirectAdmin>
+              <SubscriptionPage />
+            </RedirectAdmin>
+          </RequireVerifiedEmail>
+        }
+      />
       <Route
         path="/feedback"
         element={
