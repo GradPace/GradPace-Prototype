@@ -191,6 +191,30 @@ def rank_events(gaps, location, today):
     return ranked
 
 
+def finished_group_tools(profile):
+    """Casefolded names and labels of every tool in a skill area (e.g.
+    Databases: SQL, PostgreSQL, NoSQL) that has no gap left - all its points
+    earned. The score counts only an area's best tool, so the area's other
+    tools shouldn't pull an event in."""
+    # Imported here: benchmarks imports intelligence.models at load time.
+    from benchmarks.config import get_config
+    from benchmarks.scoring import score_student
+
+    if profile.target_job is None:
+        return set()
+    config = get_config(profile, profile.target_job)
+    if config is None:
+        return set()
+    groups = score_student(profile, profile.target_job, config=config)['skill_groups']['groups']
+    return {
+        name.casefold()
+        for group in groups
+        if group['out_of'] - group['points'] < 0.01
+        for option in group['options']
+        for name in (option['name'], option['label'])
+    }
+
+
 def student_gaps(profile, limit=8):
     """The student's biggest skill gaps for their target job, as
     [{'label': 'SQL', 'weight': room_to_grow}, ...] best first - the input
@@ -205,6 +229,8 @@ def student_gaps(profile, limit=8):
     for flagged in result['flagged_gaps']:
         for skill in flagged['top_unmet_skills']:
             gaps[skill['label']] = max(gaps.get(skill['label'], 0.0), room_to_grow(skill))
+    finished = finished_group_tools(profile)
+    gaps = {label: w for label, w in gaps.items() if label.casefold() not in finished}
     ranked = sorted(gaps.items(), key=lambda item: (-item[1], item[0]))
     return [{'label': label, 'weight': round(weight, 4)} for label, weight in ranked[:limit]]
 
