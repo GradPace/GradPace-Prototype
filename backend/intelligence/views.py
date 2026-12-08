@@ -27,6 +27,7 @@ from .serializers import (
     EventSuggestionsSerializer,
     PlaceSerializer,
 )
+from .signals import recommendation_cache_key
 
 SAMPLE_STUDENT = {
     'major': 'Computer Science',
@@ -225,7 +226,11 @@ def recommend(profile, today):
     ranked = events.rank_events(gaps, profile.location, today)
     if not ranked:
         return None
-    candidates = ranked[:CANDIDATES]
+    # Prefer events that touch a skill the student still has room in, so
+    # students with different gaps get different events. If none do, fall back
+    # to the plain ranking (date and distance).
+    matching = [e for e in ranked if e['skill_fit'] > 0]
+    candidates = (matching or ranked)[:CANDIDATES]
 
     schema = {
         'type': 'object',
@@ -312,7 +317,7 @@ class EventRecommendationView(APIView):
             return Response(NO_PROFILE, status=status.HTTP_404_NOT_FOUND)
 
         today = date.today()
-        cache_key = f'event-recommendation:{request.user.pk}:{today}'
+        cache_key = recommendation_cache_key(request.user.pk, today)
         cached = cache.get(cache_key)
         if cached is None:
             result = recommend(profile, today)
