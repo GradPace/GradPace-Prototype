@@ -119,10 +119,10 @@ jobs:
           (cd frontend && pnpm install --frozen-lockfile)
 
           # Clear dev servers left behind by an earlier run on this runner pod (ports 8000/5173).
+          # Narrow patterns on purpose: other jobs (vitest) can share this pod.
           pkill -f 'manage.py runserver' || true
-          pkill -f 'pnpm dev' || true
           pkill -f 'pnpm-native dev' || true
-          pkill -f 'node_modules/.*/vite' || true
+          pkill -f 'node_modules/vite/bin/vite.js' || true
           sleep 1
 
           # Each server gets its own session, so its PID doubles as the process group to kill.
@@ -134,10 +134,9 @@ jobs:
           FRONTEND_PGID=$!
           cd ..
           cleanup() {
-            kill -- "-$BACKEND_PGID" "-$FRONTEND_PGID" 2>/dev/null || true
-            pkill -f 'manage.py runserver' || true
-            pkill -f 'pnpm-native dev' || true
-            pkill -f 'node_modules/.*/vite' || true
+            # setsid made each server its own session leader: kill exactly those sessions.
+            pkill -s "$BACKEND_PGID" 2>/dev/null || true
+            pkill -s "$FRONTEND_PGID" 2>/dev/null || true
             rm -rf backend/db.sqlite3 backend/.e2e-mail
           }
           trap cleanup EXIT
