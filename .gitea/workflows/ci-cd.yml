@@ -1,0 +1,265 @@
+name: CI/CD
+
+# Runs on the Gitea act runners (host mode). One pipeline replaces the old
+# test-and-e2e / build-and-push / deploy workflow_run chain:
+#
+#   changes -> test-backend, test-frontend, e2e -> build-* -> deploy-*
+#
+# Images are built with the in-cluster BuildKit (buildkitd in the gitea-runner
+# namespace) and pushed to GHCR. Deploys use a service account limited to the
+# gradpace namespace (secret KUBECONFIG_B64). Build and deploy only run for
+# pushes to main (or a manual run on main) after every test job has passed.
+on:
+  push:
+    branches: [main, GP-2-dependencies, ci-act-runners]
+  pull_request:
+    branches: [main, GP-2-dependencies]
+  workflow_dispatch:
+
+env:
+  IMAGE_BASE: ghcr.io/gradpace/gradpace-prototype
+  BUILDKIT_ENDPOINT: tcp://buildkitd.gitea-runner.svc.cluster.local:1234
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.diff.outputs.backend }}
+      frontend: ${{ steps.diff.outputs.frontend }}
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Work out which apps changed
+        id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" != "push" ] || [ -z "${BEFORE:-}" ] || [ "${BEFORE}" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            echo "backend=true" >> "$GITHUB_OUTPUT"; echo "frontend=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+          b=false; f=false
+          # e2e/ and the pipeline itself affect both images' gate, so they rebuild both.
+          echo "$files" | grep -qE '^(backend/|e2e/|\.gitea/)' && b=true
+          echo "$files" | grep -qE '^(frontend/|e2e/|\.gitea/)' && f=true
+          echo "backend=$b" >> "$GITHUB_OUTPUT"; echo "frontend=$f" >> "$GITHUB_OUTPUT"
+
+  test-backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+      - name: Install uv
+        uses: https://github.com/astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.14"
+      - name: Install dependencies
+        working-directory: backend
+        run: uv sync --locked
+      - name: Run checks, lint, and test suite
+        run: make test-backend
+
+  test-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+      - name: Set up Node
+        uses: https://github.com/actions/setup-node@v7
+        with:
+          node-version: '26'
+      - name: Enable pnpm via corepack
+        # Node 26 no longer bundles Corepack, so it must be installed before it can be enabled.
+        run: |
+          npm install -g corepack
+          corepack enable
+      - name: Install dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+      - name: Lint and typecheck
+        run: make test-frontend
+
+  e2e:
+    # Not on PRs: it starts the real stack and a browser, and only gates what gets deployed.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+      - name: Install uv
+        uses: https://github.com/astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.14"
+      - name: Set up Node
+        uses: https://github.com/actions/setup-node@v7
+        with:
+          node-version: '26'
+      - name: Enable pnpm via corepack
+        run: |
+          npm install -g corepack
+          corepack enable
+      - name: Install e2e dependencies and Playwright's Chromium
+        working-directory: e2e
+        run: |
+          pnpm install --frozen-lockfile
+          # The runner pods have passwordless sudo, so install Chromium's OS libraries here.
+          sudo env "PATH=$PATH" pnpm exec playwright install-deps chromium
+          pnpm exec playwright install chromium
+      - name: Run the e2e suite against the dev stack
+        # Same stack the old k8s/e2e pods ran (sqlite dev backend + vite dev server),
+        # started as background processes in this job instead of throwaway pods.
+        run: |
+          set -euo pipefail
+          rm -rf backend/db.sqlite3 backend/.e2e-mail
+          mkdir -m 777 backend/.e2e-mail
+          (cd backend && uv sync --locked && uv run manage.py migrate)
+          (cd frontend && pnpm install --frozen-lockfile)
+
+          (cd backend && EMAIL_FILE_PATH="$PWD/.e2e-mail" setsid nohup uv run manage.py runserver 0.0.0.0:8000 > "$RUNNER_TEMP/backend.log" 2>&1 & echo $! > "$RUNNER_TEMP/backend.pid")
+          (cd frontend && setsid nohup pnpm dev --host > "$RUNNER_TEMP/frontend.log" 2>&1 & echo $! > "$RUNNER_TEMP/frontend.pid")
+          cleanup() {
+            for s in backend frontend; do
+              [ -f "$RUNNER_TEMP/$s.pid" ] && kill -- "-$(cat "$RUNNER_TEMP/$s.pid")" 2>/dev/null || true
+            done
+            rm -rf backend/db.sqlite3 backend/.e2e-mail
+          }
+          trap cleanup EXIT
+
+          wait_for() { i=0; until curl -sf "$1" >/dev/null; do i=$((i+1)); [ $i -ge 180 ] && echo "$1 did not become healthy in time" >&2 && return 1; sleep 1; done; }
+          if ! { wait_for http://localhost:8000/core/healthcheck/ && wait_for http://localhost:5173/; }; then
+            echo "--- backend.log"; tail -40 "$RUNNER_TEMP/backend.log" || true
+            echo "--- frontend.log"; tail -40 "$RUNNER_TEMP/frontend.log" || true
+            exit 1
+          fi
+          cd e2e && pnpm exec playwright test || { echo "--- backend.log"; tail -40 "$RUNNER_TEMP/backend.log"; exit 1; }
+
+  build-backend:
+    needs: [changes, test-backend, test-frontend, e2e]
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.changes.outputs.backend == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+      - name: Use the shared builder
+        uses: https://github.com/docker/setup-buildx-action@v4
+        with:
+          driver: remote
+          endpoint: ${{ env.BUILDKIT_ENDPOINT }}
+      - name: Log in to GitHub Container Registry
+        uses: https://github.com/docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: Stephen-A-Steyaert
+          password: ${{ secrets.GHCR_TOKEN }}
+      - name: Extract metadata (tags, labels)
+        id: meta
+        uses: https://github.com/docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE_BASE }}/backend
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value={{date 'YYYY-MM-DD-HHmmss' tz='America/New_York'}}
+            type=raw,value=latest
+      - name: Build and push Docker image
+        uses: https://github.com/docker/build-push-action@v7
+        with:
+          context: ./backend
+          file: ./backend/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/amd64
+
+  build-frontend:
+    needs: [changes, test-backend, test-frontend, e2e]
+    if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.changes.outputs.frontend == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+      - name: Use the shared builder
+        uses: https://github.com/docker/setup-buildx-action@v4
+        with:
+          driver: remote
+          endpoint: ${{ env.BUILDKIT_ENDPOINT }}
+      - name: Log in to GitHub Container Registry
+        uses: https://github.com/docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: Stephen-A-Steyaert
+          password: ${{ secrets.GHCR_TOKEN }}
+      - name: Extract metadata (tags, labels)
+        id: meta
+        uses: https://github.com/docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE_BASE }}/frontend
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value={{date 'YYYY-MM-DD-HHmmss' tz='America/New_York'}}
+            type=raw,value=latest
+      - name: Build and push Docker image
+        uses: https://github.com/docker/build-push-action@v7
+        with:
+          context: ./frontend
+          file: ./frontend/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          platforms: linux/amd64
+          # TURNSTILE_SITE_KEY is a repo variable, not a secret - site keys are public
+          # and end up in the bundle anyway.
+          build-args: |
+            VITE_API_URL=https://gradpace-api.steyaert.xyz
+            VITE_TURNSTILE_SITE_KEY=${{ vars.TURNSTILE_SITE_KEY }}
+
+  deploy-backend:
+    needs: build-backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+      - name: Deploy to production
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          set -euo pipefail
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          trap 'rm -f "$KUBECONFIG"' EXIT
+          printf '%s' "$KUBECONFIG_B64" | base64 -d > "$KUBECONFIG"
+          chmod 600 "$KUBECONFIG"
+          # Pin to this build's own sha tag: an update to :latest can no-op if kubectl
+          # doesn't see the tag string change.
+          make deploy-backend TAG="sha-$(printf '%s' "$GITHUB_SHA" | cut -c1-7)"
+      - name: Verify the deployed backend is healthy
+        run: |
+          sleep 5
+          curl -sf -o /dev/null https://gradpace-api.steyaert.xyz/core/healthcheck/ || \
+            { echo "::error::https://gradpace-api.steyaert.xyz/core/healthcheck/ did not return 200 after deploy"; exit 1; }
+
+  deploy-frontend:
+    needs: build-frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: https://github.com/actions/checkout@v7
+      - name: Deploy to production
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          set -euo pipefail
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          trap 'rm -f "$KUBECONFIG"' EXIT
+          printf '%s' "$KUBECONFIG_B64" | base64 -d > "$KUBECONFIG"
+          chmod 600 "$KUBECONFIG"
+          make deploy-frontend TAG="sha-$(printf '%s' "$GITHUB_SHA" | cut -c1-7)"
+      - name: Verify the deployed bundle has the API URL baked in
+        # Regression guard for GP-57 (VITE_API_URL missing from the built bundle). Checks the
+        # public site's JS assets over HTTPS instead of exec'ing into pods.
+        run: |
+          sleep 5
+          base=https://gradpace.steyaert.xyz
+          html=$(curl -sf "$base/") || { echo "::error::$base/ did not return 200 after deploy"; exit 1; }
+          found=0
+          for asset in $(printf '%s' "$html" | grep -oE '/assets/[^"]+\.js' | sort -u); do
+            if curl -sf "$base$asset" | grep -q 'gradpace-api.steyaert.xyz'; then found=1; fi
+          done
+          [ "$found" -eq 1 ] || { echo "::error::Deployed frontend bundle does not contain the API URL - VITE_API_URL likely missing at build time."; exit 1; }
