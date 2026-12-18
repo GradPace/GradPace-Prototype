@@ -118,12 +118,26 @@ jobs:
           (cd backend && uv sync --locked && uv run manage.py migrate)
           (cd frontend && pnpm install --frozen-lockfile)
 
-          (cd backend && EMAIL_FILE_PATH="$PWD/.e2e-mail" setsid nohup uv run manage.py runserver 0.0.0.0:8000 > "$RUNNER_TEMP/backend.log" 2>&1 & echo $! > "$RUNNER_TEMP/backend.pid")
-          (cd frontend && setsid nohup pnpm dev --host > "$RUNNER_TEMP/frontend.log" 2>&1 & echo $! > "$RUNNER_TEMP/frontend.pid")
+          # Clear dev servers left behind by an earlier run on this runner pod (ports 8000/5173).
+          pkill -f 'manage.py runserver' || true
+          pkill -f 'pnpm dev' || true
+          pkill -f 'pnpm-native dev' || true
+          pkill -f 'node_modules/.*/vite' || true
+          sleep 1
+
+          # Each server gets its own session, so its PID doubles as the process group to kill.
+          cd backend
+          EMAIL_FILE_PATH="$PWD/.e2e-mail" setsid nohup uv run manage.py runserver 0.0.0.0:8000 > "$RUNNER_TEMP/backend.log" 2>&1 &
+          BACKEND_PGID=$!
+          cd ../frontend
+          setsid nohup pnpm dev --host > "$RUNNER_TEMP/frontend.log" 2>&1 &
+          FRONTEND_PGID=$!
+          cd ..
           cleanup() {
-            for s in backend frontend; do
-              [ -f "$RUNNER_TEMP/$s.pid" ] && kill -- "-$(cat "$RUNNER_TEMP/$s.pid")" 2>/dev/null || true
-            done
+            kill -- "-$BACKEND_PGID" "-$FRONTEND_PGID" 2>/dev/null || true
+            pkill -f 'manage.py runserver' || true
+            pkill -f 'pnpm-native dev' || true
+            pkill -f 'node_modules/.*/vite' || true
             rm -rf backend/db.sqlite3 backend/.e2e-mail
           }
           trap cleanup EXIT
