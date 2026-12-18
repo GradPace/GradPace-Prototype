@@ -47,4 +47,5 @@ urlpatterns = [
         name='admin-user-detail',
     ),
     path('admin/settings/', views.AdminSettingsView.as_view(), name='admin-settings'),
+    path('admin/demo-data/', views.AdminDemoDataView.as_view(), name='admin-demo-data'),
 ]

@@ -2,6 +2,7 @@
 site-wide settings."""
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
 from ..models import SiteSettings
@@ -38,3 +39,30 @@ class AdminUserSerializer(serializers.ModelSerializer):
         if not value and self.instance == self.context['request'].user:
             raise serializers.ValidationError("You can't deactivate your own account.")
         return value
+
+
+class DemoDataResetSerializer(serializers.Serializer):
+    """The password every demo student account gets. Checked against the
+    site's password rules, like a real signup."""
+
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def validate_password(self, value):
+        validate_password(value)
+        return value
+
+
+class DemoStudentResultSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    readiness_score = serializers.FloatField()
+
+
+class DemoDataResultSerializer(serializers.Serializer):
+    students = DemoStudentResultSerializer(
+        many=True, help_text='The set-up demo students and their readiness scores.'
+    )
+    story_student = serializers.EmailField(
+        help_text='The demo account with no profile, for live data entry.'
+    )
+    alumni = serializers.IntegerField(help_text='Demo alumni with survey responses.')
+    alumni_helpfulness_average = serializers.FloatField()

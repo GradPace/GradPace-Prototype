@@ -2,13 +2,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import SettingsTab from './SettingsTab'
-import { getSettings, updateSettings, type SiteSettings } from '../../lib/api/admin'
+import {
+  getSettings,
+  resetDemoData,
+  updateSettings,
+  type DemoDataResult,
+  type SiteSettings,
+} from '../../lib/api/admin'
 import { ApiError } from '../../lib/api/api'
 
 vi.mock('../../lib/api/admin', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/api/admin')>()),
   getSettings: vi.fn(),
   updateSettings: vi.fn(),
+  resetDemoData: vi.fn(),
 }))
 
 // As a fresh database returns them: the row exists, nobody has changed it.
@@ -117,5 +124,82 @@ describe('SettingsTab', () => {
     render(<SettingsTab />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Server error.')
+  })
+})
+
+const DEMO_RESULT: DemoDataResult = {
+  students: [
+    { email: 'demo.alex@example.com', readiness_score: 88.91 },
+    { email: 'demo.marcus@example.com', readiness_score: 7.4 },
+  ],
+  story_student: 'demo.taylor@example.com',
+  alumni: 12,
+  alumni_helpfulness_average: 4,
+}
+
+function passwordBox() {
+  return screen.getByLabelText('Password for the demo students')
+}
+
+function resetButton() {
+  return screen.getByRole('button', { name: 'Reset demo data' })
+}
+
+describe('SettingsTab demo data', () => {
+  afterEach(() => {
+    vi.clearAllMocks()
+    vi.restoreAllMocks()
+  })
+
+  it('says what it touches, and needs a password first', async () => {
+    await renderTab()
+
+    expect(screen.getByText(/non demo-affiliated accounts won't be affected/i)).toBeInTheDocument()
+    expect(resetButton()).toBeDisabled()
+  })
+
+  it('asks before resetting, and cancelling sends nothing', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    await renderTab()
+
+    await user.type(passwordBox(), 'Kx9#mTqv4')
+    await user.click(resetButton())
+
+    expect(confirm).toHaveBeenCalled()
+    expect(resetDemoData).not.toHaveBeenCalled()
+  })
+
+  it('resets when confirmed, shows the logins and clears the password', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(resetDemoData).mockResolvedValue(DEMO_RESULT)
+    const user = userEvent.setup()
+    await renderTab()
+
+    await user.type(passwordBox(), 'Kx9#mTqv4')
+    await user.click(resetButton())
+
+    expect(resetDemoData).toHaveBeenCalledWith('Kx9#mTqv4')
+    const status = await screen.findByRole('status')
+    expect(status).toHaveTextContent('demo.alex@example.com: readiness 89')
+    expect(status).toHaveTextContent('demo.taylor@example.com: no profile yet')
+    expect(status).toHaveTextContent('12 demo alumni, helpfulness average 4.00')
+    expect(passwordBox()).toHaveValue('')
+  })
+
+  it("shows the backend's message when the password is rejected", async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    vi.mocked(resetDemoData).mockRejectedValue(
+      new ApiError(400, {}, 'This password is too short.'),
+    )
+    const user = userEvent.setup()
+    await renderTab()
+
+    await user.type(passwordBox(), 'short')
+    await user.click(resetButton())
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('This password is too short.')
+    expect(passwordBox()).toHaveValue('short')
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
   })
 })

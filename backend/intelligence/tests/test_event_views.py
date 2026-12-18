@@ -133,7 +133,7 @@ def test_recommendation_returns_the_models_pick_and_reason(client, student):
     assert body['chats_remaining'] == 3
 
 
-def test_recommendation_prompt_has_the_gaps_and_only_the_top_three_events(client, student):
+def test_recommendation_prompt_has_the_gaps_and_only_events_that_touch_them(client, student):
     with model(json.dumps(RECOMMENDATION)) as urlopen:
         client.get('/api/intelligence/events/recommendation/', **auth(client, student.user))
 
@@ -141,8 +141,10 @@ def test_recommendation_prompt_has_the_gaps_and_only_the_top_three_events(client
     assert 'SQL' in text
     assert 'Software Developers' in text
     allowed = body['response_format']['json_schema']['schema']['properties']['event_id']['enum']
-    assert len(allowed) == 3
+    # Only events that touch SQL or Git, not the soonest/nearest ones.
+    assert 2 <= len(allowed) <= 3
     assert allowed[0] == DATACORE
+    assert all('database' in e or 'open-source' in e for e in allowed)
     assert body['chat_template_kwargs'] == {'enable_thinking': False}
 
 
@@ -660,3 +662,16 @@ def test_canceled_subscription_keeps_access_until_the_semester_ends(client):
 def test_admins_see_events_without_subscribing(client):
     response = client.get('/api/intelligence/events/', **auth(client, AdminUserFactory()))
     assert response.status_code == 200
+
+
+def test_changing_skills_clears_the_cached_recommendation(client, student):
+    from accounts.models import Skill
+
+    with model(json.dumps(RECOMMENDATION)) as urlopen:
+        client.get('/api/intelligence/events/recommendation/', **auth(client, student.user))
+        client.get('/api/intelligence/events/recommendation/', **auth(client, student.user))
+        assert urlopen.call_count == 1  # second load came from the cache
+
+        Skill.objects.create(student=student, name='Git', proficiency_level='expert')
+        client.get('/api/intelligence/events/recommendation/', **auth(client, student.user))
+        assert urlopen.call_count == 2  # rebuilt after the skill changed

@@ -133,11 +133,43 @@ def _words(text):
     return found
 
 
+# What an event might call a skill: events talk about topics ("containers",
+# "frontend frameworks"), skills are tool names ("Docker", "React").
+GAP_ALIASES = {
+    'docker': 'container',
+    'jenkins': 'deployment pipeline',
+    'linux': 'unix operating system',
+    'react': 'frontend web',
+    'angular': 'frontend web',
+    'aws': 'cloud',
+    'microsoft azure': 'cloud',
+    'node.js': 'backend web',
+    'spring boot': 'backend',
+    'restful api': 'backend web',
+    'postgresql': 'database',
+    'sql': 'database',
+    'nosql': 'database',
+    'python': 'programming',
+    'java': 'programming',
+    'javascript': 'web programming',
+    'typescript': 'web programming',
+    'c++': 'programming',
+    'c#': 'programming',
+    'git': 'version control collaborative',
+    'github': 'version control collaborative open source',
+    'critical thinking': 'problem solving algorithm',
+}
+
+
 def gaps_covered(event, gaps):
     """The gaps (from student_gaps) whose words appear in the event's title,
     focus or topics."""
     event_words = _words(' '.join([event['title'], event['focus'], *event['key_topics']]))
-    return [g for g in gaps if _words(g['label']) & event_words]
+    return [
+        g
+        for g in gaps
+        if _words(f'{g["label"]} {GAP_ALIASES.get(g["label"].casefold(), "")}') & event_words
+    ]
 
 
 def skill_fit(event, gaps):

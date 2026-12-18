@@ -410,4 +410,46 @@ describe("EventsPage", () => {
       expect(within(card).queryByLabelText("Your question")).not.toBeInTheDocument();
     });
   });
+
+  describe("paywall", () => {
+    const SUBSCRIPTION_REQUIRED = {
+      status: 403,
+      body: {
+        detail: "An active subscription is required.",
+        code: "subscription_required",
+      },
+    };
+
+    it("shows the membership card instead of the events", async () => {
+      stubApi({
+        events: SUBSCRIPTION_REQUIRED,
+        recommendation: SUBSCRIPTION_REQUIRED,
+      });
+      renderPage();
+
+      expect(
+        await screen.findByRole("heading", {
+          name: "Events are part of GradPace Membership",
+        }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("link", { name: "See membership" }),
+      ).toHaveAttribute("href", "/subscription");
+      expect(screen.queryByText("All upcoming events")).not.toBeInTheDocument();
+      expect(screen.queryByText(/subscription_required/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("An active subscription is required."),
+      ).not.toBeInTheDocument();
+    });
+
+    it("still shows any other 403 as an error", async () => {
+      stubApi({ events: { status: 403, body: { detail: "Forbidden." } } });
+      renderPage();
+
+      expect(await screen.findByText("Forbidden.")).toBeInTheDocument();
+      expect(
+        screen.queryByText("Events are part of GradPace Membership"),
+      ).not.toBeInTheDocument();
+    });
+  });
 });
