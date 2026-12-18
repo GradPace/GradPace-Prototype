@@ -11,7 +11,7 @@ name: CI/CD
 # pushes to main (or a manual run on main) after every test job has passed.
 on:
   push:
-    branches: [main, GP-2-dependencies, ci-act-runners]
+    branches: [main, GP-2-dependencies]
   pull_request:
     branches: [main, GP-2-dependencies]
   workflow_dispatch:
