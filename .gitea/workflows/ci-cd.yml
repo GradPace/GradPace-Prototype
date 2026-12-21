@@ -55,7 +55,7 @@ jobs:
     steps:
       - uses: https://github.com/actions/checkout@v7
       - name: Install uv
-        uses: https://github.com/astral-sh/setup-uv@v10.3.3
+        uses: https://github.com/astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.14"
       - name: Install dependencies
@@ -90,7 +90,7 @@ jobs:
     steps:
       - uses: https://github.com/actions/checkout@v7
       - name: Install uv
-        uses: https://github.com/astral-sh/setup-uv@v10.3.3
+        uses: https://github.com/astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.14"
       - name: Set up Node
